@@ -31,7 +31,7 @@ export async function POST(request: Request) {
 
   try {
     const user = await createUser(email, name, hashPassword(password));
-    await issueSession(user.id);
+    await issueSession({ id: user.id, email: user.email, name: user.name });
     return NextResponse.json(
       { user: { id: user.id, email: user.email, name: user.name } },
       { status: 201 },

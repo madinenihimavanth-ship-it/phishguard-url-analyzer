@@ -1,13 +1,11 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import Logo from "@/components/Logo";
 
 type Mode = "login" | "register";
 
 export default function LoginPage() {
-  const router = useRouter();
   const [mode, setMode] = useState<Mode>("login");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -34,8 +32,9 @@ export default function LoginPage() {
         setError(data.error ?? "Something went wrong. Please try again.");
         return;
       }
-      router.replace("/dashboard");
-      router.refresh();
+      // Hard navigation: guarantees the freshly set session cookie is sent
+      // with the /dashboard request on every browser and host (incl. Vercel).
+      window.location.assign("/dashboard");
     } catch {
       setError("Network error. Please check your connection and try again.");
     } finally {

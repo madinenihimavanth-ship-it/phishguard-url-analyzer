@@ -1,20 +1,16 @@
 /**
- * Authentication helpers: scrypt password hashing and HTTP-only cookie
- * sessions. Uses Node's built-in crypto module (no native dependencies).
+ * Authentication helpers.
+ *
+ * - Passwords: scrypt with a per-user random salt (Node crypto).
+ * - Sessions: stateless HMAC-SHA256 signed tokens stored in an HTTP-only
+ *   cookie (see ./session.ts). Nothing is kept server-side, so sessions
+ *   survive Vercel serverless cold starts and multiple instances.
  */
 
-import {
-  randomBytes,
-  scryptSync,
-  timingSafeEqual,
-} from "node:crypto";
+import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 import { SESSION_COOKIE, SESSION_TTL_SECONDS } from "./constants";
-import {
-  createSession,
-  deleteSession,
-  getUserByToken,
-} from "./store";
+import { signSession, verifySessionToken } from "./session";
 import type { SafeUser } from "./types";
 
 export { SESSION_COOKIE };
@@ -30,14 +26,24 @@ export function verifyPassword(password: string, stored: string): boolean {
   if (scheme !== "scrypt" || !salt || !hash) return false;
   const candidate = scryptSync(password, salt, 64);
   const expected = Buffer.from(hash, "hex");
-  return (
-    candidate.length === expected.length && timingSafeEqual(candidate, expected)
-  );
+  return candidate.length === expected.length && timingSafeEqual(candidate, expected);
 }
 
-/** Creates a server-side session and sets the HTTP-only cookie. */
-export async function issueSession(userId: string): Promise<string> {
-  const token = await createSession(userId);
+/** Signs a session token for the user and sets the HTTP-only cookie. */
+export async function issueSession(user: {
+  id: string;
+  email: string;
+  name: string;
+}): Promise<string> {
+  const now = Math.floor(Date.now() / 1000);
+  const token = await signSession({
+    sub: user.id,
+    email: user.email,
+    name: user.name,
+    iat: now,
+    exp: now + SESSION_TTL_SECONDS,
+  });
+
   const jar = await cookies();
   jar.set(SESSION_COOKIE, token, {
     httpOnly: true,
@@ -49,12 +55,9 @@ export async function issueSession(userId: string): Promise<string> {
   return token;
 }
 
+/** Clears the session cookie. The token is stateless, so nothing else to do. */
 export async function destroySession(): Promise<void> {
   const jar = await cookies();
-  const token = jar.get(SESSION_COOKIE)?.value;
-  if (token) {
-    await deleteSession(token);
-  }
   jar.set(SESSION_COOKIE, "", {
     httpOnly: true,
     sameSite: "lax",
@@ -64,10 +67,14 @@ export async function destroySession(): Promise<void> {
   });
 }
 
-/** Returns the logged-in user for the current request, or null. */
+/** Returns the logged-in user from the signed cookie, or null. */
 export async function getAuthUser(): Promise<SafeUser | null> {
   const jar = await cookies();
-  const token = jar.get(SESSION_COOKIE)?.value;
-  if (!token) return null;
-  return getUserByToken(token);
+  const payload = await verifySessionToken(jar.get(SESSION_COOKIE)?.value);
+  if (!payload) return null;
+  return {
+    id: payload.sub,
+    email: payload.email,
+    name: payload.name,
+  };
 }

@@ -50,7 +50,10 @@ Copy `.env.example` to `.env.local` if you want to configure these.
 2. Set `DATABASE_URL` (and/or `POSTGRES_URL`) in `.env.local` or in your Vercel project settings.
 3. Restart / redeploy. PhishGuard creates the `phishguard_users`, `phishguard_sessions` and `phishguard_scans` tables automatically.
 
-> **Note on Vercel:** serverless functions have an ephemeral filesystem. Without a database the app still works (data is kept in `/tmp` and in memory per instance), but accounts and history may not survive cold starts. Set `DATABASE_URL` for durable storage in production.
+> **How PhishGuard works on Vercel without a database:** serverless functions do not share a filesystem between invocations, so PhishGuard is designed to not depend on one:
+> - **Sessions are stateless.** The session cookie contains the user id, email and name plus an expiry, signed with HMAC-SHA256. `/api/auth/me`, `/api/auth/login`, `/api/auth/register` and the dashboard verify the signature on every request — no server-side session store is needed, so login always works across cold starts and instances.
+> - **History is synced client-side.** `POST /api/analyze` returns the complete scan record immediately; the dashboard adds it to state and mirrors the per-user history in `localStorage` (keyed by the logged-in email), merging it with whatever `GET /api/history` returns. History therefore never disappears on cold starts.
+> - **Accounts** (for login) still need shared storage: set `DATABASE_URL` for durable, cross-device accounts and history. Without it, users live in the local JSON store (`/tmp` on Vercel), which is fine for demos and single-instance use.
 
 ## Deploying to Vercel
 
@@ -99,7 +102,7 @@ All endpoints return JSON. Authenticated endpoints rely on the `phishguard_sessi
 | `POST` | `/api/auth/login` | – | Body `{ email, password }`. Starts a session. |
 | `POST` | `/api/auth/logout` | cookie | Destroys the session and clears the cookie. |
 | `GET` | `/api/auth/me` | cookie | Returns the signed-in user. |
-| `POST` | `/api/analyze` | cookie | Body `{ url }`. Returns `{ id, normalizedUrl, score, level, flags, recommendations, createdAt }` and stores the scan for the current user. |
+| `POST` | `/api/analyze` | cookie | Body `{ url }`. Returns the complete scan record `{ id, userId, url, normalizedUrl, score, level, flags, recommendations, createdAt }` immediately and stores it for the current user. |
 | `GET` | `/api/history` | cookie | Returns `{ scans }` — only the current user's scans, newest first. |
 | `DELETE` | `/api/history/:id` | cookie | Deletes one of the current user's scans (404 if it belongs to someone else). |
 
@@ -130,6 +133,6 @@ src/
 ## Security notes
 
 - Passwords are hashed with `scrypt` and a per-user random salt; verification uses a constant-time comparison.
-- Sessions are random 256-bit tokens stored server-side and delivered in `HttpOnly`, `SameSite=Lax` cookies (`Secure` in production).
+- Sessions are stateless tokens (`base64url(payload).base64url(HMAC-SHA256)`) delivered in `HttpOnly`, `SameSite=Lax` cookies (`Secure` in production). The signature is verified with Web Crypto in constant time on every request (Edge middleware and Node routes alike); tampered or expired tokens are rejected. Set `AUTH_SECRET` to use your own signing key.
 - History queries are always filtered by the authenticated user's id, so users can never read or delete another user's scans.
 - The analyzer never fetches or opens the submitted URL.

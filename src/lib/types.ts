@@ -3,7 +3,7 @@ import type { AnalysisFlag, RiskLevel } from "./analyzer";
 /** A scan record as returned by the API (JSON-serializable). */
 export interface ScanRecord {
   id: string;
-  userId: string;
+  userId?: string;
   url: string;
   normalizedUrl: string;
   score: number;
@@ -17,5 +17,5 @@ export interface SafeUser {
   id: string;
   email: string;
   name: string;
-  createdAt: string;
+  createdAt?: string;
 }

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { getAuthUser } from "@/lib/auth";
 import { analyzeUrl, normalizeUrl } from "@/lib/analyzer";
@@ -34,9 +35,23 @@ export async function POST(request: Request) {
       flags: result.flags,
       recommendations: result.recommendations,
     });
-    return NextResponse.json({ id: record.id, ...result, createdAt: record.createdAt });
+    // The full record is returned immediately so the client can show it and
+    // persist it locally even if the serverless backend forgets it later.
+    return NextResponse.json({
+      id: record.id,
+      userId: record.userId,
+      url: record.url,
+      ...result,
+      createdAt: record.createdAt,
+    });
   } catch {
     // Analysis still succeeds even if persistence hiccups.
-    return NextResponse.json({ ...result, id: null, createdAt: new Date().toISOString() });
+    return NextResponse.json({
+      id: randomUUID(),
+      userId: user.id,
+      url: input.trim(),
+      ...result,
+      createdAt: new Date().toISOString(),
+    });
   }
 }

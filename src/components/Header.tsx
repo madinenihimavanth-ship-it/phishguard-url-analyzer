@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import Logo from "./Logo";
 
@@ -9,17 +8,17 @@ interface HeaderProps {
 }
 
 export default function Header({ user }: HeaderProps) {
-  const router = useRouter();
   const [loggingOut, setLoggingOut] = useState(false);
 
   async function handleLogout() {
     setLoggingOut(true);
     try {
       await fetch("/api/auth/logout", { method: "POST" });
-    } finally {
-      router.replace("/login");
-      router.refresh();
+    } catch {
+      // Even if the request fails, navigating to /login is safe.
     }
+    // Hard navigation guarantees the cleared cookie is used on the next request.
+    window.location.assign("/login");
   }
 
   return (

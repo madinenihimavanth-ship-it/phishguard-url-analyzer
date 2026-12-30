@@ -22,7 +22,7 @@ export async function POST(request: Request) {
     if (!user || !verifyPassword(password, user.passwordHash)) {
       return NextResponse.json({ error: "Invalid email or password." }, { status: 401 });
     }
-    await issueSession(user.id);
+    await issueSession({ id: user.id, email: user.email, name: user.name });
     return NextResponse.json({
       user: { id: user.id, email: user.email, name: user.name },
     });

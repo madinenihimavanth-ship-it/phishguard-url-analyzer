@@ -1,5 +1,5 @@
 /**
- * Persistent storage for PhishGuard.
+ * Persistent storage for PhishGuard users and scan history.
  *
  * Two backends, chosen automatically:
  *  - PostgreSQL (Supabase, Neon, RDS, ...) when DATABASE_URL or POSTGRES_URL
@@ -7,6 +7,12 @@
  *  - A local JSON file store otherwise (./.data/phishguard-store.json locally,
  *    /tmp/phishguard on Vercel), so the app never crashes when no database is
  *    configured.
+ *
+ * Sessions are NOT stored here: authentication is stateless via signed
+ * cookies (see ./session.ts), so login works on Vercel with or without a
+ * database. Scan history is additionally mirrored in the browser's
+ * localStorage per user (see ./history-client.ts) so it survives serverless
+ * cold starts when no database is configured.
  */
 
 import { randomUUID } from "node:crypto";
@@ -17,6 +23,7 @@ import type { SafeUser } from "./types";
 
 export interface StoredUser extends SafeUser {
   passwordHash: string;
+  createdAt: string;
 }
 
 export interface StoredScan {
@@ -29,12 +36,6 @@ export interface StoredScan {
   flags: AnalysisFlag[];
   recommendations: string[];
   createdAt: string;
-}
-
-interface SessionRecord {
-  token: string;
-  userId: string;
-  expiresAt: number; // epoch ms (JSON store)
 }
 
 // ─── Backend selection ─────────────────────────────────────────────────────
@@ -80,11 +81,6 @@ function ensureSchema(): Promise<void> {
           password_hash TEXT NOT NULL,
           created_at TIMESTAMPTZ NOT NULL DEFAULT now()
         );
-        CREATE TABLE IF NOT EXISTS phishguard_sessions (
-          token TEXT PRIMARY KEY,
-          user_id TEXT NOT NULL REFERENCES phishguard_users(id) ON DELETE CASCADE,
-          expires_at TIMESTAMPTZ NOT NULL
-        );
         CREATE TABLE IF NOT EXISTS phishguard_scans (
           id TEXT PRIMARY KEY,
           user_id TEXT NOT NULL REFERENCES phishguard_users(id) ON DELETE CASCADE,
@@ -116,7 +112,6 @@ function iso(value: unknown): string {
 
 interface JsonDatabase {
   users: StoredUser[];
-  sessions: SessionRecord[];
   scans: StoredScan[];
 }
 
@@ -135,11 +130,10 @@ function readJsonDb(): JsonDatabase {
     const parsed = JSON.parse(fs.readFileSync(dataFile(), "utf8")) as Partial<JsonDatabase>;
     g.__phishguardJsonDb = {
       users: parsed.users ?? [],
-      sessions: parsed.sessions ?? [],
       scans: parsed.scans ?? [],
     };
   } catch {
-    g.__phishguardJsonDb = { users: [], sessions: [], scans: [] };
+    g.__phishguardJsonDb = { users: [], scans: [] };
   }
   return g.__phishguardJsonDb;
 }
@@ -218,71 +212,6 @@ export async function findUserByEmail(email: string): Promise<StoredUser | null>
 
   const db = readJsonDb();
   return db.users.find((u) => u.email === normalizedEmail) ?? null;
-}
-
-export async function createSession(userId: string): Promise<string> {
-  const token = randomUUID().replace(/-/g, "") + randomUUID().replace(/-/g, "");
-  const expiresAt = Date.now() + 7 * 24 * 60 * 60 * 1000;
-
-  if (isPostgres()) {
-    const p = await getPool();
-    await ensureSchema();
-    await p.query(
-      "INSERT INTO phishguard_sessions (token, user_id, expires_at) VALUES ($1, $2, to_timestamp($3 / 1000.0))",
-      [token, userId, expiresAt],
-    );
-  } else {
-    const db = readJsonDb();
-    db.sessions.push({ token, userId, expiresAt });
-    writeJsonDb(db);
-  }
-
-  return token;
-}
-
-export async function getUserByToken(token: string): Promise<SafeUser | null> {
-  if (!token) return null;
-
-  if (isPostgres()) {
-    const p = await getPool();
-    await ensureSchema();
-    const res = await p.query(
-      `SELECT u.id, u.email, u.name, u.created_at
-         FROM phishguard_sessions s
-         JOIN phishguard_users u ON u.id = s.user_id
-        WHERE s.token = $1 AND s.expires_at > now()`,
-      [token],
-    );
-    const row = res.rows[0];
-    if (!row) return null;
-    return { id: row.id, email: row.email, name: row.name, createdAt: iso(row.created_at) };
-  }
-
-  const db = readJsonDb();
-  const session = db.sessions.find((s) => s.token === token);
-  if (!session || session.expiresAt <= Date.now()) return null;
-  const user = db.users.find((u) => u.id === session.userId);
-  if (!user) return null;
-  return {
-    id: user.id,
-    email: user.email,
-    name: user.name,
-    createdAt: user.createdAt,
-  };
-}
-
-export async function deleteSession(token: string): Promise<void> {
-  if (!token) return;
-
-  if (isPostgres()) {
-    const p = await getPool();
-    await ensureSchema();
-    await p.query("DELETE FROM phishguard_sessions WHERE token = $1", [token]);
-  } else {
-    const db = readJsonDb();
-    db.sessions = db.sessions.filter((s) => s.token !== token);
-    writeJsonDb(db);
-  }
 }
 
 export async function saveScan(

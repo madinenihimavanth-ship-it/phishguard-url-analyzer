@@ -2,10 +2,13 @@
 
 import { useState, type FormEvent } from "react";
 import { levelColors, type AnalysisFlag, type RiskLevel } from "@/lib/analyzer";
+import type { ScanRecord } from "@/lib/types";
 import RiskBadge from "./RiskBadge";
 
 interface AnalyzeResponse {
   id: string | null;
+  userId?: string;
+  url?: string;
   normalizedUrl: string;
   score: number;
   level: RiskLevel;
@@ -15,7 +18,7 @@ interface AnalyzeResponse {
 }
 
 interface UrlAnalyzerProps {
-  onAnalyzed: () => void;
+  onAnalyzed: (record: ScanRecord | null) => void;
 }
 
 export default function UrlAnalyzer({ onAnalyzed }: UrlAnalyzerProps) {
@@ -35,14 +38,29 @@ export default function UrlAnalyzer({ onAnalyzed }: UrlAnalyzerProps) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url }),
       });
+      if (res.status === 401) {
+        window.location.assign("/login");
+        return;
+      }
       const data = await res.json();
       if (!res.ok) {
         setResult(null);
         setError(data.error ?? "Analysis failed. Please try again.");
         return;
       }
-      setResult(data as AnalyzeResponse);
-      onAnalyzed();
+      const response = data as AnalyzeResponse;
+      setResult(response);
+      onAnalyzed({
+        id: response.id ?? `local-${Date.now()}`,
+        userId: response.userId,
+        url: response.url ?? url.trim(),
+        normalizedUrl: response.normalizedUrl,
+        score: response.score,
+        level: response.level,
+        flags: response.flags,
+        recommendations: response.recommendations,
+        createdAt: response.createdAt,
+      });
     } catch {
       setError("Network error. Please check your connection and try again.");
     } finally {
